@@ -76,3 +76,27 @@ def test_make_tiles_and_dedupe_overlap():
     other = TextLine([100, 2100, 260, 2130], "SECOND LINE", conf=0.90)
     kept = dedupe_lines([truncated, full, other])
     assert [l.text for l in kept] == ["COMPLETE LINE", "SECOND LINE"]
+
+
+def test_parse_rapid_output_formats():
+    import importlib.util
+    from types import SimpleNamespace
+
+    if not importlib.util.find_spec("numpy"):
+        return
+
+    from comictrans.detect.ocr_rapid import _parse_rapid_output
+
+    box = [[10, 20], [110, 20], [110, 44], [10, 44]]
+    v3_res = SimpleNamespace(boxes=[box], txts=("HELLO!",), scores=(0.98,))
+    parsed = _parse_rapid_output(v3_res)
+    assert len(parsed) == 1
+    assert parsed[0].text == "HELLO!"
+    assert parsed[0].bbox == [10, 20, 110, 44]
+    assert parsed[0].conf == 0.98
+
+    legacy_res = ([[box, "LEGACY", 0.85]], [0.1, 0.0, 0.1])
+    parsed2 = _parse_rapid_output(legacy_res)
+    assert len(parsed2) == 1
+    assert parsed2[0].text == "LEGACY"
+    assert _parse_rapid_output(SimpleNamespace(boxes=None, txts=None, scores=None)) == []

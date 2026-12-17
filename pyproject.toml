@@ -23,11 +23,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# paddlepaddle(-gpu) itself is installed separately (see the Colab notebook),
-# because the right wheel depends on the CUDA version.
+# Default ML stack uses RapidOCR (runs PaddleOCR's PP-OCRv5/v4 models on PyTorch / ONNX
+# without installing paddlepaddle-gpu, keeping install tiny and avoiding CUDA/NCCL clashes).
 ml = [
-    "paddleocr>=3.0",
+    "rapidocr>=2.0",
+    "onnxruntime",
     "torch",
+]
+paddle = [
+    "paddleocr>=3.0",
 ]
 dev = ["pytest"]
 

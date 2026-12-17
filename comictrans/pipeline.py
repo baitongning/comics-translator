@@ -46,9 +46,14 @@ class Pipeline:
     @property
     def detector(self):
         if self._detector is None:
-            from .detect.ocr_paddle import PaddleDetector
+            if self.cfg.ocr.backend == "paddle":
+                from .detect.ocr_paddle import PaddleDetector
 
-            self._detector = PaddleDetector(self.cfg.ocr)
+                self._detector = PaddleDetector(self.cfg.ocr)
+            else:
+                from .detect.ocr_rapid import RapidDetector
+
+                self._detector = RapidDetector(self.cfg.ocr)
         return self._detector
 
     @property

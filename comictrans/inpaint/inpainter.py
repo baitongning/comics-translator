@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 
 import cv2
@@ -25,7 +26,9 @@ class LamaModel:
 
         self.torch = torch
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-        cache_dir = cache_dir or Path.home() / ".cache" / "comictrans"
+        if cache_dir is None:
+            env_cache = os.environ.get("COMICTRANS_CACHE_DIR")
+            cache_dir = Path(env_cache) if env_cache else (Path.home() / ".cache" / "comictrans")
         cache_dir.mkdir(parents=True, exist_ok=True)
         path = cache_dir / "big-lama.pt"
         if not path.exists():

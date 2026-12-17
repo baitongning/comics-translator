@@ -11,10 +11,12 @@ translator:
   timeout: 120
 
 ocr:
+  backend: rapidocr            # rapidocr（默认，轻量且不冲突）| paddle
+  engine: auto                 # rapidocr 引擎：auto（优先 PyTorch GPU，回退 ONNX）| torch | onnxruntime
   lang: en
   device: null                 # null=自动；可填 gpu / cpu
   min_confidence: 0.5
-  extra: {}                    # 透传给 PaddleOCR(...) 的额外参数
+  extra: {}                    # 透传给 OCR 引擎的额外参数
 
 grouping:
   line_gap_ratio: 0.9          # 上下两行间距 < 行高*该值 视为同一文本块

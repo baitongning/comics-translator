@@ -24,6 +24,8 @@ class TranslatorCfg(BaseModel):
 
 
 class OcrCfg(BaseModel):
+    backend: Literal["rapidocr", "paddle"] = "rapidocr"
+    engine: Literal["auto", "torch", "onnxruntime"] = "auto"
     lang: str = "en"
     device: Optional[str] = None
     min_confidence: float = 0.5
