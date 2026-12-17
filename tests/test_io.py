@@ -1,0 +1,136 @@
+"""Tests for book discovery, CBZ roundtrip, PageData serialization, and optional image helpers."""
+
+import zipfile
+from pathlib import Path
+
+from comictrans.io.loaders import BookMeta, discover_books, extract_book, natural_key
+from comictrans.io.writers import pack_book
+from comictrans.models import PageData, Style, TextBlock, TextLine
+
+
+def test_natural_key_sorting():
+    names = ["page10.png", "page2.png", "page1.png", "page100.png"]
+    assert sorted(names, key=natural_key) == ["page1.png", "page2.png", "page10.png", "page100.png"]
+
+
+def test_cbz_extract_and_pack_roundtrip(tmp_path: Path):
+    cbz = tmp_path / "sample.cbz"
+    with zipfile.ZipFile(cbz, "w") as zf:
+        zf.writestr("ch1/10.jpg", b"IMG10")
+        zf.writestr("ch1/2.jpg", b"IMG2")
+        zf.writestr("ch1/1.jpg", b"IMG1")
+        zf.writestr("__MACOSX/ch1/._1.jpg", b"JUNK")
+        zf.writestr(".DS_Store", b"JUNK")
+
+    work_src = tmp_path / "work" / "src"
+    meta = extract_book(cbz, "archive", work_src)
+    assert [p.orig_name for p in meta.pages] == ["ch1/1.jpg", "ch1/2.jpg", "ch1/10.jpg"]
+    assert [p.file for p in meta.pages] == ["0001.jpg", "0002.jpg", "0003.jpg"]
+
+    # Simulate rendered outputs and repack.
+    rendered = tmp_path / "work" / "rendered"
+    rendered.mkdir()
+    for p in meta.pages:
+        (rendered / p.file).write_bytes(b"ZH_" + (work_src / p.file).read_bytes())
+
+    out_cbz = pack_book(meta, rendered, tmp_path / "out")
+    assert out_cbz.name == "sample_zh.cbz"
+    with zipfile.ZipFile(out_cbz) as zf:
+        assert zf.namelist() == ["ch1/1.jpg", "ch1/2.jpg", "ch1/10.jpg"]
+        assert zf.read("ch1/2.jpg") == b"ZH_IMG2"
+
+
+def test_discover_books_mixed_inbox_and_subfolders(tmp_path: Path):
+    inbox = tmp_path / "input"
+    inbox.mkdir()
+    (inbox / "vol1.cbz").write_bytes(b"zip")
+    (inbox / "vol2.pdf").write_bytes(b"pdf")
+    (inbox / "strip1.png").write_bytes(b"png")
+    ch = inbox / "chapter_dir"
+    ch.mkdir()
+    (ch / "01.jpg").write_bytes(b"jpg")
+    (ch / "02.jpg").write_bytes(b"jpg")
+
+    found = discover_books([inbox])
+    kinds = {p.name: k for p, k in found}
+    assert kinds == {
+        "vol1.cbz": "archive",
+        "vol2.pdf": "pdf",
+        "strip1.png": "image",
+        "chapter_dir": "folder",
+    }
+
+    # A standalone folder containing only chapter images is discovered as one folder book.
+    only_ch = discover_books([ch])
+    assert only_ch == [(ch, "folder")]
+
+
+def test_page_data_and_book_meta_roundtrip(tmp_path: Path):
+    page = PageData(
+        image="0001.png",
+        size=[800, 1200],
+        blocks=[
+            TextBlock(
+                id=0,
+                bbox=[10, 20, 200, 80],
+                lines=[TextLine([10, 20, 200, 50], "HELLO", 0.99, [[10, 20], [200, 20], [200, 50], [10, 50]])],
+                src="HELLO",
+                zh="你好",
+                type="bubble",
+                style=Style("#112233", "#ffffff", 2, 28),
+            )
+        ],
+    )
+    p = tmp_path / "0001.json"
+    page.save(p)
+    loaded = PageData.load(p)
+    assert loaded == page
+    assert loaded.needs_translation() is False
+
+    meta = BookMeta(name="demo", kind="archive", source="demo.cbz")
+    mp = tmp_path / "book.json"
+    meta.save(mp)
+    assert BookMeta.load(mp) == meta
+
+
+def test_synthetic_bubble_inpaint_and_style(tmp_path: Path):
+    """Runs when opencv/numpy/PIL are available (e.g. in Colab)."""
+    import importlib.util
+
+    if not all(importlib.util.find_spec(m) for m in ("cv2", "numpy", "PIL")):
+        return
+
+    import cv2
+    import numpy as np
+    from comictrans.config import InpaintCfg
+    from comictrans.detect.classify import classify_blocks
+    from comictrans.inpaint.inpainter import Inpainter
+    from comictrans.render.renderer import expand_box
+    from comictrans.render.style import estimate_style
+
+    # Synthetic white bubble with black border and black text on a grey canvas.
+    img = np.full((300, 400, 3), 120, dtype=np.uint8)
+    cv2.ellipse(img, (200, 150), (140, 80), 0, 0, 360, (255, 255, 255), -1)
+    cv2.ellipse(img, (200, 150), (140, 80), 0, 0, 360, (0, 0, 0), 3)
+    cv2.putText(img, "HELLO", (135, 160), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (10, 10, 10), 3)
+
+    block = TextBlock(id=0, bbox=[130, 130, 265, 165], lines=[TextLine([130, 130, 265, 165], "HELLO")], src="HELLO")
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    classify_blocks(gray, [block])
+    assert block.type == "bubble"
+
+    style = estimate_style(img, block, match_style=True)
+    assert style.color.startswith("#")
+    # Dark text color expected (all channels < 60).
+    r, g, b = (int(style.color[i:i + 2], 16) for i in (1, 3, 5))
+    assert max(r, g, b) < 80
+
+    # Flat fill should erase the text cleanly without invoking LaMa.
+    clean = Inpainter(InpaintCfg(method="auto")).inpaint_page(img, [block])
+    patch = clean[130:165, 130:265]
+    assert float(patch.mean()) > 240
+
+    # Expanding inside the clean bubble should enlarge the box without crossing the border.
+    expanded = expand_box(cv2.cvtColor(clean, cv2.COLOR_BGR2GRAY), block.bbox)
+    assert expanded[0] < block.bbox[0] and expanded[2] > block.bbox[2]
+    assert expanded[1] < block.bbox[1] and expanded[3] > block.bbox[3]

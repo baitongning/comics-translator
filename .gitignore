@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+
+# runtime data
+work/
+output/
+input/
+fonts/
+*.sqlite
+
+# local config (may contain personal settings)
+config.yaml
+glossary.yaml

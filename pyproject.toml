@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "comictrans"
+version = "0.1.0"
+description = "Automatically translate English comics (CBZ / PDF / webtoon) into Simplified Chinese."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "pillow>=9.2",
+    "opencv-python-headless",
+    "pyyaml",
+    "pydantic>=2",
+    "typer>=0.9",
+    "rich",
+    "pymupdf",
+    "openai>=1.0",
+    "deep-translator",
+]
+
+[project.optional-dependencies]
+# paddlepaddle(-gpu) itself is installed separately (see the Colab notebook),
+# because the right wheel depends on the CUDA version.
+ml = [
+    "paddleocr>=3.0",
+    "torch",
+]
+dev = ["pytest"]
+
+[project.scripts]
+comictrans = "comictrans.cli:app"
+
+[tool.setuptools.packages.find]
+include = ["comictrans*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
