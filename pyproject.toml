@@ -24,10 +24,12 @@ dependencies = [
 
 [project.optional-dependencies]
 # Default ML stack uses RapidOCR (runs PaddleOCR's PP-OCRv5/v4 models on PyTorch / ONNX
-# without installing paddlepaddle-gpu, keeping install tiny and avoiding CUDA/NCCL clashes).
+# without touching preinstalled PyTorch/CUDA/NCCL in environments like Colab).
 ml = [
     "rapidocr>=2.0",
     "onnxruntime",
+]
+torch = [
     "torch",
 ]
 paddle = [

@@ -43,8 +43,8 @@ class RapidDetector:
 
             has_torch = True
             use_cuda = cfg.device != "cpu" and torch.cuda.is_available()
-        except ImportError:
-            pass
+        except Exception as e:
+            log.warning("PyTorch unavailable (%s); RapidOCR will use ONNX Runtime.", e)
 
         rec_lang = _enum_lookup(LangRec, cfg.lang)
         base_params: dict[str, Any] = {

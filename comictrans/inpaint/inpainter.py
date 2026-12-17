@@ -55,11 +55,21 @@ class Inpainter:
     def __init__(self, cfg: InpaintCfg):
         self.cfg = cfg
         self._lama: LamaModel | None = None
+        self._lama_failed = False
 
-    @property
-    def lama(self) -> LamaModel:
+    def _get_lama(self) -> LamaModel | None:
+        if self._lama_failed:
+            return None
         if self._lama is None:
-            self._lama = LamaModel(self.cfg.device)
+            try:
+                self._lama = LamaModel(self.cfg.device)
+            except Exception as e:
+                self._lama_failed = True
+                log.warning(
+                    "LaMa (PyTorch) unavailable (%s); falling back to OpenCV Telea inpainting for complex backgrounds.",
+                    e,
+                )
+                return None
         return self._lama
 
     def inpaint_page(self, img_bgr: np.ndarray, blocks: list[TextBlock]) -> np.ndarray:
@@ -103,18 +113,24 @@ class Inpainter:
         h, w = bm.shape
         sx0, sy0 = bm.x0 - x0, bm.y0 - y0
         mask[sy0:sy0 + h, sx0:sx0 + w] = bm.dilated
-        region = cv2.cvtColor(out[y0:y1, x0:x1], cv2.COLOR_BGR2RGB)
+        target = out[y0:y1, x0:x1]
 
+        lama = self._get_lama()
+        if lama is None:
+            repaired = cv2.inpaint(target, mask, 5, cv2.INPAINT_TELEA)
+            target[mask > 0] = repaired[mask > 0]
+            return
+
+        region = cv2.cvtColor(target, cv2.COLOR_BGR2RGB)
         scale = min(1.0, self.cfg.lama_max_side / max(region.shape[:2]))
         if scale < 1.0:
             size = (max(8, int(region.shape[1] * scale)), max(8, int(region.shape[0] * scale)))
             small = cv2.resize(region, size, interpolation=cv2.INTER_AREA)
             small_mask = cv2.resize(mask, size, interpolation=cv2.INTER_NEAREST)
-            res = self.lama(small, small_mask)
+            res = lama(small, small_mask)
             res = cv2.resize(res, (region.shape[1], region.shape[0]), interpolation=cv2.INTER_CUBIC)
         else:
-            res = self.lama(region, mask)
+            res = lama(region, mask)
 
         res_bgr = cv2.cvtColor(res, cv2.COLOR_RGB2BGR)
-        target = out[y0:y1, x0:x1]
         target[mask > 0] = res_bgr[mask > 0]
