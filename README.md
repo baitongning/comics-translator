@@ -26,15 +26,15 @@
    - `GITHUB_TOKEN`（仅当仓库为**私有**时需要）：具有 `repo` 读取权限的 GitHub Token。
 4. 按顺序运行第 1–4 格，会自动在 Google Drive 创建以下目录：
    ```
-   Google Drive/comictrans/
-   ├── input/          # 把待翻译的 cbz / zip / pdf / 长图放这里
+   Google Drive/Colab/comictrans_colab/comictrans/
+   ├── input/          # 把待翻译的 cbz / cbr / zip / rar / pdf / 长图放这里
    ├── output/         # 翻译完成的漫画输出到这里
    ├── work/           # 中间结果（JSON、擦除底图、翻译缓存），断线续跑用
    ├── fonts/          # 中文字体（自动下载并持久化，可放入自己的 .ttf/.otf）
    ├── config.yaml     # 配置文件
    └── glossary.yaml   # 术语表（人名/地名固定译法）
    ```
-5. 把待翻译漫画上传到 `MyDrive/comictrans/input/`，运行第 6 格开始翻译，第 7 格并排预览效果。
+5. 把待翻译漫画上传到 `MyDrive/Colab/comictrans_colab/comictrans/input/`，运行第 6 格开始翻译，第 7 格并排预览效果。
 
 ---
 
