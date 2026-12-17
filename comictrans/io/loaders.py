@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
-ARCHIVE_EXTS = {".cbz", ".zip"}
+ARCHIVE_EXTS = {".cbz", ".zip", ".cbr", ".rar"}
 PDF_EXTS = {".pdf"}
 
 
@@ -114,12 +114,8 @@ def _is_junk(name: str) -> bool:
     return any(p.startswith(".") or p == "__MACOSX" for p in parts)
 
 
-def extract_book(src: Path, kind: str, src_dir: Path, pdf_dpi: int = 200) -> BookMeta:
-    src_dir.mkdir(parents=True, exist_ok=True)
-    name = src.name if kind == "folder" else src.stem
-    meta = BookMeta(name=name, kind=kind, source=str(src))
-
-    if kind == "archive":
+def _extract_archive(src: Path, src_dir: Path, meta: BookMeta) -> None:
+    if zipfile.is_zipfile(src):
         with zipfile.ZipFile(src) as zf:
             names = [
                 n for n in zf.namelist()
@@ -130,6 +126,41 @@ def extract_book(src: Path, kind: str, src_dir: Path, pdf_dpi: int = 200) -> Boo
                 fname = f"{i:04d}{PurePosixPath(n).suffix.lower()}"
                 (src_dir / fname).write_bytes(zf.read(n))
                 meta.pages.append(PageMeta(file=fname, orig_name=n))
+        return
+
+    try:
+        import rarfile
+    except ImportError as e:
+        raise RuntimeError(f"读取 {src.name} 需要安装 rarfile（pip install rarfile）") from e
+
+    try:
+        with rarfile.RarFile(src) as rf:
+            entries = []
+            for info in rf.infolist():
+                if info.is_dir():
+                    continue
+                norm = info.filename.replace("\\", "/")
+                if _is_junk(norm) or PurePosixPath(norm).suffix.lower() not in IMAGE_EXTS:
+                    continue
+                entries.append((norm, info))
+            entries.sort(key=lambda item: natural_key(item[0]))
+            for i, (norm, info) in enumerate(entries, 1):
+                fname = f"{i:04d}{PurePosixPath(norm).suffix.lower()}"
+                (src_dir / fname).write_bytes(rf.read(info))
+                meta.pages.append(PageMeta(file=fname, orig_name=norm))
+    except rarfile.RarCannotExec as e:
+        raise RuntimeError(
+            f"解压 {src.name} 需要系统工具 unrar / unar / 7z（在 Colab 中运行：!apt-get install -y unrar）"
+        ) from e
+
+
+def extract_book(src: Path, kind: str, src_dir: Path, pdf_dpi: int = 200) -> BookMeta:
+    src_dir.mkdir(parents=True, exist_ok=True)
+    name = src.name if kind == "folder" else src.stem
+    meta = BookMeta(name=name, kind=kind, source=str(src))
+
+    if kind == "archive":
+        _extract_archive(src, src_dir, meta)
     elif kind == "pdf":
         import fitz  # PyMuPDF
 

@@ -28,7 +28,7 @@ def _setup_logging(verbose: bool) -> None:
 
 @app.command()
 def run(
-    inputs: List[Path] = typer.Argument(..., help="漫画文件（cbz/zip/pdf/长图）或包含它们的文件夹"),
+    inputs: List[Path] = typer.Argument(..., help="漫画文件（cbz/cbr/zip/rar/pdf/长图）或包含它们的文件夹"),
     output: Path = typer.Option(Path("output"), "-o", "--output", help="输出目录"),
     config: Optional[Path] = typer.Option(Path("config.yaml"), "-c", "--config", help="配置文件"),
     work: Path = typer.Option(Path("work"), "-w", "--work", help="中间文件目录（断点续跑用）"),

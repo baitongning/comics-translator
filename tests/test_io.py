@@ -44,6 +44,7 @@ def test_discover_books_mixed_inbox_and_subfolders(tmp_path: Path):
     inbox = tmp_path / "input"
     inbox.mkdir()
     (inbox / "vol1.cbz").write_bytes(b"zip")
+    (inbox / "vol1b.cbr").write_bytes(b"rar")
     (inbox / "vol2.pdf").write_bytes(b"pdf")
     (inbox / "strip1.png").write_bytes(b"png")
     ch = inbox / "chapter_dir"
@@ -55,6 +56,7 @@ def test_discover_books_mixed_inbox_and_subfolders(tmp_path: Path):
     kinds = {p.name: k for p, k in found}
     assert kinds == {
         "vol1.cbz": "archive",
+        "vol1b.cbr": "archive",
         "vol2.pdf": "pdf",
         "strip1.png": "image",
         "chapter_dir": "folder",
@@ -63,6 +65,85 @@ def test_discover_books_mixed_inbox_and_subfolders(tmp_path: Path):
     # A standalone folder containing only chapter images is discovered as one folder book.
     only_ch = discover_books([ch])
     assert only_ch == [(ch, "folder")]
+
+
+def test_cbr_zip_disguised_and_rarfile_extraction(tmp_path: Path):
+    import sys
+    import types
+
+    # Case 1: ZIP archive named .cbr -> extracted via zipfile and packed as _zh.cbz.
+    fake_cbr = tmp_path / "misnamed.cbr"
+    with zipfile.ZipFile(fake_cbr, "w") as zf:
+        zf.writestr("02.jpg", b"IMG2")
+        zf.writestr("01.jpg", b"IMG1")
+    src1 = tmp_path / "w1" / "src"
+    meta1 = extract_book(fake_cbr, "archive", src1)
+    assert [p.orig_name for p in meta1.pages] == ["01.jpg", "02.jpg"]
+    ren1 = tmp_path / "w1" / "rendered"
+    ren1.mkdir()
+    for p in meta1.pages:
+        (ren1 / p.file).write_bytes(b"Z_" + (src1 / p.file).read_bytes())
+    out1 = pack_book(meta1, ren1, tmp_path / "out1")
+    assert out1.name == "misnamed_zh.cbz"
+
+    # Case 2: Non-ZIP .cbr -> extracted via rarfile (mocked here for portability).
+    rar_cbr = tmp_path / "real.cbr"
+    rar_cbr.write_bytes(b"Rar!\x1a\x07\x00dummy")
+
+    class _Info:
+        def __init__(self, filename: str, is_dir: bool = False):
+            self.filename = filename
+            self._dir = is_dir
+
+        def is_dir(self) -> bool:
+            return self._dir
+
+    payloads = {
+        r"ch1\10.jpg": b"R10",
+        r"ch1\2.jpg": b"R2",
+        r"__MACOSX\._2.jpg": b"JUNK",
+    }
+
+    class _FakeRarFile:
+        def __init__(self, path):
+            self.path = path
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def infolist(self):
+            return [_Info("ch1\\", True)] + [_Info(k) for k in payloads]
+
+        def read(self, info):
+            return payloads[info.filename]
+
+    fake_mod = types.ModuleType("rarfile")
+    fake_mod.RarFile = _FakeRarFile
+    fake_mod.RarCannotExec = RuntimeError
+    prev = sys.modules.get("rarfile")
+    sys.modules["rarfile"] = fake_mod
+    try:
+        src2 = tmp_path / "w2" / "src"
+        meta2 = extract_book(rar_cbr, "archive", src2)
+        assert [p.orig_name for p in meta2.pages] == ["ch1/2.jpg", "ch1/10.jpg"]
+        assert (src2 / "0001.jpg").read_bytes() == b"R2"
+        assert (src2 / "0002.jpg").read_bytes() == b"R10"
+        ren2 = tmp_path / "w2" / "rendered"
+        ren2.mkdir()
+        for p in meta2.pages:
+            (ren2 / p.file).write_bytes((src2 / p.file).read_bytes())
+        out2 = pack_book(meta2, ren2, tmp_path / "out2")
+        assert out2.name == "real_zh.cbz"
+        with zipfile.ZipFile(out2) as zf:
+            assert zf.namelist() == ["ch1/2.jpg", "ch1/10.jpg"]
+    finally:
+        if prev is None:
+            sys.modules.pop("rarfile", None)
+        else:
+            sys.modules["rarfile"] = prev
 
 
 def test_page_data_and_book_meta_roundtrip(tmp_path: Path):

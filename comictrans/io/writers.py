@@ -39,7 +39,9 @@ def pack_book(meta: BookMeta, rendered_dir: Path, out_dir: Path) -> Path:
     src = Path(meta.source)
 
     if meta.kind == "archive":
-        out = out_dir / f"{meta.name}_zh{src.suffix.lower()}"
+        ext = src.suffix.lower()
+        out_ext = ".cbz" if ext in (".cbr", ".rar") else ext
+        out = out_dir / f"{meta.name}_zh{out_ext}"
         with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_STORED) as zf:
             for p in meta.pages:
                 f = find_rendered(rendered_dir, p)

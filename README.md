@@ -1,10 +1,10 @@
 # comictrans
 
-把英文漫画（CBZ / ZIP、PDF、Webtoon 超长条图或图片文件夹）自动翻译并嵌字为简体中文的 Python CLI 工具。
+把英文漫画（CBZ / CBR / ZIP / RAR、PDF、Webtoon 超长条图或图片文件夹）自动翻译并嵌字为简体中文的 Python CLI 工具。
 
 ## 功能概览
 
-- **输入 / 输出同格式**：支持 `.cbz` / `.zip`、`.pdf`、Webtoon 超长条图（自动分块 OCR + 去重）以及章节图片文件夹。
+- **多格式输入 / 输出**：支持 `.cbz` / `.cbr` / `.zip` / `.rar`、`.pdf`、Webtoon 超长条图（自动分块 OCR + 去重）以及章节图片文件夹（`.cbr`/`.rar` 输出为通用 `.cbz`）。
 - **检测与分组**：PaddleOCR（PP-OCRv5 英文模型）检测文字行，自动将同一气泡/旁白框内的多行合并为完整语义块，修复连字符断行。
 - **翻译后端**：
   - **OpenAI 兼容接口（默认 DeepSeek）**：整页批量翻译，附带前 N 页上下文与术语表，保证口语化和跨页一致。
