@@ -148,6 +148,7 @@ class Pipeline:
 
     def _detect(self, meta: BookMeta, book_dir: Path) -> None:
         from .detect.classify import classify_blocks
+        from .detect.filter import filter_noise_blocks
         from .detect.grouping import build_blocks
         from .render.style import estimate_style
 
@@ -158,10 +159,16 @@ class Pipeline:
             task = prog.add_task("detect", total=len(todo))
             for p in todo:
                 img = imread(book_dir / "src" / p.file)
-                lines = self.detector.detect(img, self.cfg.webtoon)
-                blocks = build_blocks(lines, self.cfg.grouping.line_gap_ratio, self.cfg.grouping.height_ratio)
                 gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+                lines = self.detector.detect(img, self.cfg.webtoon)
+                blocks = build_blocks(
+                    lines,
+                    self.cfg.grouping.line_gap_ratio,
+                    self.cfg.grouping.height_ratio,
+                    gray=gray,
+                )
                 classify_blocks(gray, blocks)
+                blocks = filter_noise_blocks(blocks)
                 for b in blocks:
                     b.style = estimate_style(img, b, self.cfg.render.match_style)
                 page = PageData(image=p.file, size=[img.shape[1], img.shape[0]], blocks=blocks)

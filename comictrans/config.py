@@ -33,7 +33,7 @@ class OcrCfg(BaseModel):
 
 
 class GroupingCfg(BaseModel):
-    line_gap_ratio: float = 0.9
+    line_gap_ratio: float = 0.75
     height_ratio: float = 1.8
 
 

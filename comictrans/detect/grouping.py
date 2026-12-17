@@ -1,16 +1,97 @@
 """Group OCR text lines into text blocks (one block ~ one bubble / caption / sfx).
 
-Pure Python, no numpy, so it can be unit tested anywhere.
+Pure Python when `gray` is omitted; when a grayscale image is provided, lines
+separated by dark bubble outlines or figure-8 pinch necks are never merged.
 """
 
 from __future__ import annotations
 
 from statistics import median
+from typing import Any
 
 from ..models import TextBlock, TextLine
 
 
-def _should_merge(a: TextLine, b: TextLine, gap_ratio: float, height_ratio: float) -> bool:
+def _line_bg(gray: Any, ln: TextLine) -> float:
+    H, W = gray.shape[:2]
+    pad = max(2, ln.height // 5)
+    x0, y0 = max(0, ln.x0 - pad), max(0, ln.y0 - pad)
+    x1, y1 = min(W, ln.x1 + pad), min(H, ln.y1 + pad)
+    crop = gray[y0:y1, x0:x1]
+    if crop.size == 0:
+        return 255.0
+    # Top/bottom/left/right perimeter pixels reflect the line's background.
+    border = []
+    if crop.shape[0] >= 1:
+        border.extend(crop[0].tolist())
+        border.extend(crop[-1].tolist())
+    if crop.shape[1] >= 1:
+        border.extend(crop[:, 0].tolist())
+        border.extend(crop[:, -1].tolist())
+    border.sort()
+    # 75th percentile avoids being dragged down by occasional text touches on the border.
+    return float(border[int(len(border) * 0.75)]) if border else 255.0
+
+
+def _separated_by_border(gray: Any, a: TextLine, b: TextLine) -> bool:
+    """Return True if a dark border / background separates lines `a` and `b`."""
+    if gray is None:
+        return False
+    H, W = gray.shape[:2]
+    bg_a = _line_bg(gray, a)
+    bg_b = _line_bg(gray, b)
+    if abs(bg_a - bg_b) > 65:
+        return True
+
+    bg = min(bg_a, bg_b)
+    if bg < 150:
+        # Dark caption / artwork: only block merging if there is a bright dividing line.
+        return False
+    dark_thr = max(100.0, bg - 65.0)
+
+    # Stacked vertically: inspect the horizontal overlap corridor between them.
+    top, bot = (a, b) if a.cy <= b.cy else (b, a)
+    gap_y = bot.y0 - top.y1
+    if gap_y >= 2:
+        ov_x0 = max(0, max(top.x0, bot.x0))
+        ov_x1 = min(W, min(top.x1, bot.x1))
+        if ov_x1 - ov_x0 < 6:
+            cx = int((top.cx + bot.cx) / 2)
+            half = max(4, min(top.width, bot.width) // 4)
+            ov_x0, ov_x1 = max(0, cx - half), min(W, cx + half)
+        if ov_x1 <= ov_x0:
+            return False
+        # Skip 1px at top/bottom when gap is tall enough so ascenders/descenders don't trigger.
+        trim = 1 if gap_y >= 5 else 0
+        gy0 = max(0, top.y1 + trim)
+        gy1 = min(H, bot.y0 - trim)
+        if gy1 > gy0:
+            strip = gray[gy0:gy1, ov_x0:ov_x1]
+            # Inside a single convex bubble, every row between two lines is uniformly bright.
+            # Between two stacked bubbles (or at a figure-8 neck), dark outline pixels invade.
+            dark_fracs = (strip < dark_thr).mean(axis=1)
+            if float(dark_fracs.max()) >= 0.15:
+                return True
+        return False
+
+    # Same row (side-by-side fragments): inspect the vertical corridor between them.
+    left, right = (a, b) if a.cx <= b.cx else (b, a)
+    gap_x = right.x0 - left.x1
+    if gap_x >= 2:
+        ov_y0 = max(0, max(left.y0, right.y0))
+        ov_y1 = min(H, min(left.y1, right.y1))
+        if ov_y1 - ov_y0 >= 4:
+            trim = 1 if gap_x >= 5 else 0
+            gx0, gx1 = max(0, left.x1 + trim), min(W, right.x0 - trim)
+            if gx1 > gx0:
+                strip = gray[ov_y0:ov_y1, gx0:gx1]
+                dark_fracs = (strip < dark_thr).mean(axis=0)
+                if float(dark_fracs.max()) >= 0.35:
+                    return True
+    return False
+
+
+def _should_merge(a: TextLine, b: TextLine, gap_ratio: float, height_ratio: float, gray: Any = None) -> bool:
     hmin, hmax = min(a.height, b.height), max(a.height, b.height)
     if hmax / hmin > height_ratio:
         return False
@@ -18,16 +99,25 @@ def _should_merge(a: TextLine, b: TextLine, gap_ratio: float, height_ratio: floa
     gap_y = max(a.y0, b.y0) - min(a.y1, b.y1)  # negative => vertical overlap
     ov_x = min(a.x1, b.x1) - max(a.x0, b.x0)  # positive => horizontal overlap
 
+    geom_ok = False
     # Same row, split into several fragments by the OCR.
     if -gap_y > 0.5 * hmin:
-        return -ov_x < 1.2 * h
+        geom_ok = -ov_x < 1.2 * h
     # Stacked lines of the same paragraph.
-    if gap_y < gap_ratio * h:
-        return ov_x > 0 or abs(a.cx - b.cx) < h
-    return False
+    elif gap_y < gap_ratio * h:
+        geom_ok = ov_x > 0 or abs(a.cx - b.cx) < h
+
+    if not geom_ok:
+        return False
+    return not _separated_by_border(gray, a, b)
 
 
-def group_lines(lines: list[TextLine], gap_ratio: float = 0.9, height_ratio: float = 1.8) -> list[list[TextLine]]:
+def group_lines(
+    lines: list[TextLine],
+    gap_ratio: float = 0.75,
+    height_ratio: float = 1.8,
+    gray: Any = None,
+) -> list[list[TextLine]]:
     n = len(lines)
     parent = list(range(n))
 
@@ -39,7 +129,7 @@ def group_lines(lines: list[TextLine], gap_ratio: float = 0.9, height_ratio: flo
 
     for i in range(n):
         for j in range(i + 1, n):
-            if _should_merge(lines[i], lines[j], gap_ratio, height_ratio):
+            if _should_merge(lines[i], lines[j], gap_ratio, height_ratio, gray=gray):
                 ri, rj = find(i), find(j)
                 if ri != rj:
                     parent[rj] = ri
@@ -96,9 +186,14 @@ def union_bbox(lines: list[TextLine]) -> list[int]:
     ]
 
 
-def build_blocks(lines: list[TextLine], gap_ratio: float = 0.9, height_ratio: float = 1.8) -> list[TextBlock]:
+def build_blocks(
+    lines: list[TextLine],
+    gap_ratio: float = 0.75,
+    height_ratio: float = 1.8,
+    gray: Any = None,
+) -> list[TextBlock]:
     blocks = []
-    for i, g in enumerate(group_lines(lines, gap_ratio, height_ratio)):
+    for i, g in enumerate(group_lines(lines, gap_ratio, height_ratio, gray=gray)):
         blocks.append(TextBlock(id=i, bbox=union_bbox(g), lines=g, src=assemble_text(g)))
     return blocks
 

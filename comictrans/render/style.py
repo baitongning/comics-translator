@@ -88,6 +88,6 @@ def estimate_style(img_bgr: np.ndarray, block: TextBlock, match_style: bool = Tr
         else:
             # Text on artwork: add a contrasting outline for readability.
             stroke_color = to_hex(_contrast(color))
-            stroke_width = max(2, font_size // 10)
+            stroke_width = max(1, round(font_size * 0.08))
 
     return Style(to_hex(color), stroke_color, stroke_width, font_size)

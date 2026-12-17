@@ -100,3 +100,61 @@ def test_parse_rapid_output_formats():
     assert len(parsed2) == 1
     assert parsed2[0].text == "LEGACY"
     assert _parse_rapid_output(SimpleNamespace(boxes=None, txts=None, scores=None)) == []
+
+
+def test_border_aware_grouping_splits_stacked_and_twin_bubbles():
+    import importlib.util
+
+    if not importlib.util.find_spec("numpy"):
+        return
+
+    import numpy as np
+
+    # White canvas with dark background outside two vertically stacked bubbles (y=10..110 and y=120..220).
+    gray = np.full((260, 300), 30, dtype=np.uint8)
+    gray[15:108, 40:260] = 250  # bubble 1
+    gray[122:215, 40:260] = 250  # bubble 2 (black border at y=108..122)
+
+    lines = [
+        TextLine([60, 30, 240, 54], "LINE ONE"),
+        TextLine([60, 62, 240, 86], "LINE TWO"),      # same bubble as LINE ONE (gap 8)
+        TextLine([60, 128, 240, 152], "BUBBLE TWO"),  # separated by dark border at y=108..122
+    ]
+    # Without image info, a large gap_ratio could merge them; with gray, the border splits them.
+    groups = group_lines(lines, gap_ratio=2.0, gray=gray)
+    assert len(groups) == 2
+    assert [l.text for l in groups[0]] == ["LINE ONE", "LINE TWO"]
+    assert [l.text for l in groups[1]] == ["BUBBLE TWO"]
+
+    # Connected figure-8 twin bubbles: narrow white neck at x=135..165, dark walls pinching into [60..240].
+    gray_twin = gray.copy()
+    gray_twin[108:122, 135:165] = 250
+    groups_twin = group_lines(lines, gap_ratio=2.0, gray=gray_twin)
+    assert len(groups_twin) == 2
+
+    # Two side-by-side bubbles separated by a dark vertical border.
+    gray_h = np.full((120, 320), 30, dtype=np.uint8)
+    gray_h[15:105, 15:150] = 250
+    gray_h[15:105, 165:305] = 250
+    h_lines = [
+        TextLine([30, 45, 140, 70], "LEFT"),
+        TextLine([170, 45, 280, 70], "RIGHT"),
+    ]
+    assert len(group_lines(h_lines, gap_ratio=0.75, gray=gray_h)) == 2
+
+
+def test_filter_noise_blocks():
+    from comictrans.detect.filter import filter_noise_blocks
+    from comictrans.models import TextBlock
+
+    blocks = [
+        TextBlock(0, [10, 10, 30, 35], [TextLine([10, 10, 30, 35], "C", 0.9)], src="C", type="art"),
+        TextBlock(1, [10, 10, 30, 35], [TextLine([10, 10, 30, 35], "O", 0.8)], src="O", type="bubble"),
+        TextBlock(2, [10, 10, 40, 35], [TextLine([10, 10, 40, 35], "I...", 0.9)], src="I...", type="bubble"),
+        TextBlock(3, [10, 10, 35, 25], [TextLine([10, 10, 35, 25], "HR", 0.7)], src="HR", type="art"),
+        TextBlock(4, [10, 10, 120, 60], [TextLine([10, 10, 120, 60], "BOOM!", 0.95)], src="BOOM!", type="sfx"),
+        TextBlock(5, [10, 10, 120, 40], [TextLine([10, 10, 120, 40], "YES.", 0.98)], src="YES.", type="bubble"),
+    ]
+    kept = filter_noise_blocks(blocks)
+    assert [b.src for b in kept] == ["I...", "BOOM!", "YES."]
+    assert [b.id for b in kept] == [0, 1, 2]

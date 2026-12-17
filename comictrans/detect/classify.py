@@ -14,7 +14,7 @@ def classify_block(gray: np.ndarray, block: TextBlock, page_median_h: float) -> 
     if page_median_h > 0 and block_h > 2.2 * page_median_h and len(block.lines) <= 2:
         return "sfx"
 
-    pad = max(4, int(0.6 * block_h))
+    pad = max(3, int(0.35 * block_h))
     x0, y0, x1, y1 = block.bbox
     ex0, ey0 = max(0, x0 - pad), max(0, y0 - pad)
     ex1, ey1 = min(w_img, x1 + pad), min(h_img, y1 + pad)
@@ -29,9 +29,9 @@ def classify_block(gray: np.ndarray, block: TextBlock, page_median_h: float) -> 
         return "art"
 
     med = float(np.median(ring))
-    uniform_frac = float((np.abs(ring.astype(np.int16) - med) < 20).mean())
-    if ring.std() < 25 or uniform_frac > 0.85:
-        return "bubble" if med > 180 else "caption"
+    uniform_frac = float((np.abs(ring.astype(np.int16) - med) < 22).mean())
+    if ring.std() < 25 or uniform_frac > 0.78:
+        return "bubble" if med > 185 else "caption"
     return "art"
 
 

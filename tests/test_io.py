@@ -211,7 +211,25 @@ def test_synthetic_bubble_inpaint_and_style(tmp_path: Path):
     patch = clean[130:165, 130:265]
     assert float(patch.mean()) > 240
 
+    # Verify flood-fill safe bubble mask stays strictly inside the white oval and fits Chinese text.
+    from comictrans.render.renderer import extract_bubble_safe_mask, fit_text_in_bubble
+
+    clean_gray = cv2.cvtColor(clean, cv2.COLOR_BGR2GRAY)
+    sb = extract_bubble_safe_mask(clean_gray, block.bbox)
+    assert sb is not None
+    size, placed, fits = fit_text_in_bubble(
+        "他根本搞不懂这个，将军，不管他面试时用过多少大词儿。",
+        sb,
+        measure_at=lambda s: (lambda t: len(t) * float(s)),
+        max_size=26,
+        min_size=12,
+    )
+    assert fits is True
+    assert size >= 14
+    for cx, cy, _ in placed:
+        assert clean_gray[int(cy), int(cx)] > 240
+
     # Expanding inside the clean bubble should enlarge the box without crossing the border.
-    expanded = expand_box(cv2.cvtColor(clean, cv2.COLOR_BGR2GRAY), block.bbox)
+    expanded = expand_box(clean_gray, block.bbox)
     assert expanded[0] < block.bbox[0] and expanded[2] > block.bbox[2]
     assert expanded[1] < block.bbox[1] and expanded[3] > block.bbox[3]

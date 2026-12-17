@@ -1,6 +1,6 @@
 """Tests for Chinese line breaking (kinsoku) and font-size binary search."""
 
-from comictrans.render.layout import NO_END, NO_START, fit_text, tokenize, wrap_text
+from comictrans.render.layout import NO_END, NO_START, fit_text, tokenize, wrap_balanced, wrap_text
 
 
 def _mono_measure(char_w: float):
@@ -15,10 +15,21 @@ def test_tokenize_keeps_latin_words_together():
 
 
 def test_wrap_text_respects_no_start_punctuation():
-    # Width fits 4 full-width chars; the comma must stay on line 1, not start line 2.
-    lines = wrap_text("一二三四，五六七八。", max_width=40, measure=_mono_measure(10))
+    # Width fits 4 full-width chars; the comma must neither start line 2 nor overflow max_width.
+    m = _mono_measure(10)
+    lines = wrap_text("一二三四，五六七八。", max_width=40, measure=m)
     for ln in lines[1:]:
         assert ln[0] not in NO_START
+    assert all(m(ln) <= 40 for ln in lines)
+
+
+def test_wrap_balanced_eliminates_orphan_last_line():
+    m = _mono_measure(10)
+    text = "他根本搞不懂这个，将军，不管他面试时用过多少大词儿。"
+    lines = wrap_balanced(text, max_width=120, measure=m)
+    assert len(lines) == 3
+    assert all(m(ln) <= 120 for ln in lines)
+    assert len(lines[-1]) >= 6  # no 1-2 char orphan like "儿。"
 
 
 def test_wrap_text_respects_no_end_punctuation():
