@@ -142,6 +142,46 @@ def test_border_aware_grouping_splits_stacked_and_twin_bubbles():
     ]
     assert len(group_lines(h_lines, gap_ratio=0.75, gray=gray_h)) == 2
 
+    # Two side-by-side CONNECTED twin bubbles: white bridge in the middle (y=55..80),
+    # dark V-notch above (y=15..55) and below (y=80..110), while left/right bubbles stay bright.
+    gray_htwin = np.full((130, 320), 30, dtype=np.uint8)
+    gray_htwin[15:115, 15:150] = 250   # left bubble
+    gray_htwin[15:115, 165:305] = 250  # right bubble
+    gray_htwin[55:80, 150:165] = 250   # white connecting bridge right across middle row
+    htwin_lines = [
+        TextLine([30, 56, 146, 78], "LEFT MID"),
+        TextLine([160, 56, 280, 78], "RIGHT MID"),  # gap=14 < 0.75*22=16.5, passes through white bridge!
+    ]
+    assert len(group_lines(htwin_lines, gap_ratio=0.75, gray=gray_htwin)) == 2
+
+
+def test_classify_crowded_white_bubble_vs_art():
+    import importlib.util
+
+    if not importlib.util.find_spec("numpy"):
+        return
+
+    import numpy as np
+    from comictrans.detect.classify import classify_block
+    from comictrans.models import TextBlock
+
+    # White bubble touching a dark border closely on one side + top (like a panel-edge bubble).
+    gray = np.full((160, 240), 40, dtype=np.uint8)
+    gray[10:120, 20:220] = 252
+    lines = [
+        TextLine([28, 16, 212, 42], "FIRST LINE"),
+        TextLine([26, 48, 214, 74], "SECOND LINE"),
+        TextLine([50, 80, 190, 106], "THIRD LINE"),
+    ]
+    block = TextBlock(0, [26, 16, 214, 106], lines, src="FIRST LINE SECOND LINE THIRD LINE")
+    assert classify_block(gray, block, page_median_h=26.0) == "bubble"
+
+    # Textured dark/noisy artwork behind text should remain "art".
+    rng = np.random.default_rng(42)
+    noisy = rng.integers(30, 190, size=(120, 220), dtype=np.uint8)
+    art_block = TextBlock(1, [40, 40, 180, 70], [TextLine([40, 40, 180, 70], "CLANG")], src="CLANG")
+    assert classify_block(noisy, art_block, page_median_h=26.0) == "art"
+
 
 def test_filter_noise_blocks():
     from comictrans.detect.filter import filter_noise_blocks

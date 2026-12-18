@@ -88,6 +88,21 @@ def _separated_by_border(gray: Any, a: TextLine, b: TextLine) -> bool:
                 dark_fracs = (strip < dark_thr).mean(axis=0)
                 if float(dark_fracs.max()) >= 0.35:
                     return True
+                # Side-by-side twin connected bubbles share a narrow white bridge in the middle
+                # but have a deep dark V-notch directly above or below the bridge while both
+                # left and right bubbles remain bright at that same vertical coordinate.
+                h = max(1, int((left.height + right.height) / 2))
+                wy0 = max(0, ov_y0 - int(2.5 * h))
+                wy1 = min(H, ov_y1 + int(2.5 * h))
+                lx0, lx1 = max(0, left.x0), min(W, left.x1)
+                rx0, rx1 = max(0, right.x0), min(W, right.x1)
+                if lx1 > lx0 and rx1 > rx0:
+                    for y in range(wy0, wy1, 2):
+                        if float((gray[y, gx0:gx1] < dark_thr).mean()) >= 0.35:
+                            l_row = gray[y, lx0:lx1]
+                            r_row = gray[y, rx0:rx1]
+                            if float((l_row >= bg - 40).mean()) >= 0.5 and float((r_row >= bg - 40).mean()) >= 0.5:
+                                return True
     return False
 
 
@@ -102,7 +117,7 @@ def _should_merge(a: TextLine, b: TextLine, gap_ratio: float, height_ratio: floa
     geom_ok = False
     # Same row, split into several fragments by the OCR.
     if -gap_y > 0.5 * hmin:
-        geom_ok = -ov_x < 1.2 * h
+        geom_ok = -ov_x < 0.75 * h
     # Stacked lines of the same paragraph.
     elif gap_y < gap_ratio * h:
         geom_ok = ov_x > 0 or abs(a.cx - b.cx) < h

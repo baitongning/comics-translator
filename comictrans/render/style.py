@@ -76,7 +76,8 @@ def estimate_style(img_bgr: np.ndarray, block: TextBlock, match_style: bool = Tr
     stroke_width = 0
     if decorative:
         dist_cc = float(np.linalg.norm(centers[0] - centers[1]))
-        if sizes.min() > 0.2 and dist_cc > 100 and min(dist_bg) > 60:
+        lum_diff = abs(_lum(centers[0]) - _lum(centers[1]))
+        if sizes.min() > 0.2 and dist_cc > 100 and lum_diff > 80 and min(dist_bg) > 60:
             # The cluster deeper inside the glyphs is the fill, the other one the outline.
             dt = cv2.distanceTransform(text_m.astype(np.uint8), cv2.DIST_L2, 3)[text_m]
             dt_sample = dt[idx] if len(px) > 5000 else dt
