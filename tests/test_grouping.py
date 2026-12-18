@@ -158,3 +158,79 @@ def test_filter_noise_blocks():
     kept = filter_noise_blocks(blocks)
     assert [b.src for b in kept] == ["I...", "BOOM!", "YES."]
     assert [b.id for b in kept] == [0, 1, 2]
+
+
+def test_rapid_detector_falls_back_on_lazy_unsupported_config():
+    import importlib.util
+    import sys
+    import types
+    from enum import Enum
+
+    if not all(importlib.util.find_spec(m) for m in ("numpy", "pydantic", "yaml")):
+        return
+
+    from comictrans.config import OcrCfg
+    from comictrans.detect.ocr_rapid import RapidDetector
+
+    class EngineType(Enum):
+        TORCH = "torch"
+        ONNXRUNTIME = "onnxruntime"
+
+    class LangDet(Enum):
+        CH = "ch"
+
+    class LangRec(Enum):
+        EN = "en"
+        CH = "ch"
+
+    class ModelType(Enum):
+        MOBILE = "mobile"
+
+    class OCRVersion(Enum):
+        PPOCRV5 = "PP-OCRv5"
+        PPOCRV4 = "PP-OCRv4"
+
+    attempts = []
+
+    class FakeRapidOCR:
+        def __init__(self, params=None):
+            self.params = params or {}
+
+        def _load_rec_model(self):
+            key = (self.params.get("Rec.engine_type"), self.params.get("Rec.ocr_version"), self.params.get("Rec.lang_type"))
+            attempts.append(key)
+            # Simulate RapidOCR 3.10 rejecting torch.PP-OCRv5.rec.en.mobile lazily
+            if key == (EngineType.TORCH, OCRVersion.PPOCRV5, LangRec.EN):
+                raise ValueError("Unsupported configuration: torch.PP-OCRv5.rec.en.mobile")
+
+        def _load_det_model(self):
+            pass
+
+    fake_rapid = types.ModuleType("rapidocr")
+    fake_rapid.EngineType = EngineType
+    fake_rapid.LangDet = LangDet
+    fake_rapid.LangRec = LangRec
+    fake_rapid.ModelType = ModelType
+    fake_rapid.OCRVersion = OCRVersion
+    fake_rapid.RapidOCR = FakeRapidOCR
+
+    fake_torch = types.ModuleType("torch")
+    fake_torch.cuda = types.SimpleNamespace(is_available=lambda: True)
+
+    prev_r, prev_t = sys.modules.get("rapidocr"), sys.modules.get("torch")
+    sys.modules["rapidocr"] = fake_rapid
+    sys.modules["torch"] = fake_torch
+    try:
+        det = RapidDetector(OcrCfg())
+        assert attempts[0] == (EngineType.TORCH, OCRVersion.PPOCRV5, LangRec.EN)
+        assert det.ocr.params["Rec.ocr_version"] == OCRVersion.PPOCRV4
+        assert det.ocr.params["Det.ocr_version"] == OCRVersion.PPOCRV5
+    finally:
+        if prev_r is None:
+            sys.modules.pop("rapidocr", None)
+        else:
+            sys.modules["rapidocr"] = prev_r
+        if prev_t is None:
+            sys.modules.pop("torch", None)
+        else:
+            sys.modules["torch"] = prev_t

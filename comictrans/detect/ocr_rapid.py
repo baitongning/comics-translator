@@ -29,6 +29,15 @@ def _enum_lookup(enum_cls: Any, name: str) -> Any:
     return name
 
 
+def _eager_load(ocr: Any) -> None:
+    """Force RapidOCR 3.x lazy det/rec models to validate and load during __init__."""
+    # Load rec first: unsupported language/version combos fail here instantaneously before downloading det.
+    if hasattr(ocr, "_load_rec_model"):
+        ocr._load_rec_model()
+    if hasattr(ocr, "_load_det_model"):
+        ocr._load_det_model()
+
+
 class RapidDetector:
     """Runs PaddleOCR PP-OCRv5/v4 models through RapidOCR (no paddlepaddle needed)."""
 
@@ -59,39 +68,66 @@ class RapidDetector:
             model_dir.mkdir(parents=True, exist_ok=True)
             base_params["Global.model_root_dir"] = str(model_dir)
 
-        # Build ordered candidate configurations: prefer PyTorch GPU, then ONNX, PP-OCRv5 then v4.
+        v5 = getattr(OCRVersion, "PPOCRV5", None)
+        v4 = getattr(OCRVersion, "PPOCRV4", None)
+        versions = [v for v in (v5, v4) if v is not None]
+
+        def make_params(det_eng, det_ver, rec_eng, rec_ver, r_lang) -> dict[str, Any]:
+            p = dict(base_params)
+            p.update({
+                "Det.engine_type": det_eng,
+                "Det.ocr_version": det_ver,
+                "Rec.engine_type": rec_eng,
+                "Rec.ocr_version": rec_ver,
+                "Rec.lang_type": r_lang,
+            })
+            if det_eng == EngineType.TORCH or rec_eng == EngineType.TORCH:
+                p["EngineConfig.torch.use_cuda"] = use_cuda
+            return p
+
+        # Build ordered candidate configurations:
+        # prefer PyTorch GPU det + best supported English rec, falling back smoothly to ONNX / multilingual.
         candidates: list[tuple[str, dict[str, Any]]] = []
         want_torch = cfg.engine in ("auto", "torch") and has_torch
         want_onnx = cfg.engine in ("auto", "onnxruntime")
-        versions = [v for v in (getattr(OCRVersion, "PPOCRV5", None), getattr(OCRVersion, "PPOCRV4", None)) if v]
 
-        if want_torch:
+        if want_torch and versions:
+            det_ver = versions[0]
+            for rv in versions:
+                candidates.append(
+                    (f"torch/{det_ver.value}+torch/{rv.value}/{cfg.lang}",
+                     make_params(EngineType.TORCH, det_ver, EngineType.TORCH, rv, rec_lang))
+                )
+            if want_onnx:
+                # Hybrid: GPU PyTorch detector + ONNX dedicated English recognizer.
+                for rv in versions:
+                    candidates.append(
+                        (f"torch/{det_ver.value}+onnx/{rv.value}/{cfg.lang}",
+                         make_params(EngineType.TORCH, det_ver, EngineType.ONNXRUNTIME, rv, rec_lang))
+                    )
+            if len(versions) > 1:
+                candidates.append(
+                    (f"torch/{versions[1].value}+torch/{versions[1].value}/{cfg.lang}",
+                     make_params(EngineType.TORCH, versions[1], EngineType.TORCH, versions[1], rec_lang))
+                )
+            # PP-OCRv5 CH recognizer is multilingual (supports English/numbers as well).
+            candidates.append(
+                (f"torch/{det_ver.value}+torch/{det_ver.value}/ch",
+                 make_params(EngineType.TORCH, det_ver, EngineType.TORCH, det_ver, LangRec.CH))
+            )
+
+        if want_onnx and versions:
             for ver in versions:
-                p = dict(base_params)
-                p.update({
-                    "Det.engine_type": EngineType.TORCH,
-                    "Rec.engine_type": EngineType.TORCH,
-                    "Det.ocr_version": ver,
-                    "Rec.ocr_version": ver,
-                    "Rec.lang_type": rec_lang,
-                    "EngineConfig.torch.use_cuda": use_cuda,
-                })
-                candidates.append((f"torch/{ver.value}/{cfg.lang}", p))
+                candidates.append(
+                    (f"onnx/{ver.value}/{cfg.lang}",
+                     make_params(EngineType.ONNXRUNTIME, ver, EngineType.ONNXRUNTIME, ver, rec_lang))
+                )
 
-        if want_onnx:
-            for ver in versions:
-                p = dict(base_params)
-                p.update({
-                    "Det.engine_type": EngineType.ONNXRUNTIME,
-                    "Rec.engine_type": EngineType.ONNXRUNTIME,
-                    "Det.ocr_version": ver,
-                    "Rec.ocr_version": ver,
-                    "Rec.lang_type": rec_lang,
-                })
-                candidates.append((f"onnxruntime/{ver.value}/{cfg.lang}", p))
-
-        # Final fallback: RapidOCR defaults (multilingual CH+EN)
-        candidates.append(("default", {"Global.use_cls": False}))
+        # Final fallback: RapidOCR defaults
+        default_p = {"Global.use_cls": False}
+        if "Global.model_root_dir" in base_params:
+            default_p["Global.model_root_dir"] = base_params["Global.model_root_dir"]
+        candidates.append(("default", default_p))
 
         last_err: Exception | None = None
         self.ocr = None
@@ -99,15 +135,19 @@ class RapidDetector:
             merged = dict(params)
             merged.update(cfg.extra)
             try:
-                self.ocr = RapidOCR(params=merged)
-                log.info("RapidOCR ready (%s, cuda=%s)", label, use_cuda if label.startswith("torch") else False)
+                ocr = RapidOCR(params=merged)
+                _eager_load(ocr)
+                self.ocr = ocr
+                log.info("RapidOCR ready (%s, cuda=%s)", label, use_cuda if "torch" in label else False)
                 break
             except Exception as e:
                 # Some RapidOCR versions don't accept Global.model_root_dir; retry once without it.
-                if "Global.model_root_dir" in merged:
+                if "Global.model_root_dir" in merged and "Unsupported configuration" not in str(e):
                     merged.pop("Global.model_root_dir", None)
                     try:
-                        self.ocr = RapidOCR(params=merged)
+                        ocr = RapidOCR(params=merged)
+                        _eager_load(ocr)
+                        self.ocr = ocr
                         log.info("RapidOCR ready (%s)", label)
                         break
                     except Exception as e2:
